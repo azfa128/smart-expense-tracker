@@ -19,8 +19,7 @@ import {
   Loader2,
 } from "lucide-react";
 import {
-  signInWithRedirect,
-  getRedirectResult,
+  signInWithPopup,
   signOut,
   onAuthStateChanged,
 } from "firebase/auth";
@@ -102,13 +101,8 @@ export default function App() {
   // Ref untuk input file Import JSON tersembunyi
   const fileInputRef = useRef(null);
 
-  // Dengarkan status Login Google & tangkap hasil redirect
+  // Dengarkan status Login Google
   useEffect(() => {
-    getRedirectResult(auth).catch((error) => {
-      console.error("Gagal redirect login:", error);
-      alert("Gagal masuk dengan Google: " + error.code);
-    });
-
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthLoading(false);
@@ -176,10 +170,10 @@ export default function App() {
     }
   };
 
-  // Handler Login Google dengan Redirect (bebas blokir pop-up)
+  // Handler Login Google dengan Popup
   const handleLogin = async () => {
     try {
-      await signInWithRedirect(auth, googleProvider);
+      await signInWithPopup(auth, googleProvider);
     } catch (error) {
       console.error("Gagal login Google:", error);
       alert("Gagal masuk dengan Google: " + error.code);
