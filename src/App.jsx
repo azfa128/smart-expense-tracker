@@ -15,16 +15,7 @@ import {
   RotateCcw,
   Download,
   Upload,
-  LogOut,
-  Loader2,
 } from "lucide-react";
-import {
-  signInWithPopup,
-  signOut,
-  onAuthStateChanged,
-} from "firebase/auth";
-import { doc, onSnapshot, setDoc } from "firebase/firestore";
-import { auth, googleProvider, db } from "./firebase";
 
 const GROUPS = [
   { key: "Pendapatan", label: "Pendapatan", emoji: "💰" },
@@ -56,14 +47,41 @@ const MONTH_NAMES = [
   "Juli", "Agustus", "September", "Oktober", "November", "Desember",
 ];
 
-export default function App() {
-  // State Firebase Auth
-  const [user, setUser] = useState(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
+const STORAGE_KEYS = {
+  transactions: "smart_tracker_data",
+  debts: "debt_tracker_data",
+};
 
-  const [transactions, setTransactions] = useState([]);
-  const [debts, setDebts] = useState([]);
+export default function App() {
+  const [transactions, setTransactions] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.transactions);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [debts, setDebts] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.debts);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Simpan otomatis ke localStorage setiap kali ada perubahan
+  useEffect(() => {
+    localStorage.setItem(
+      STORAGE_KEYS.transactions,
+      JSON.stringify(transactions)
+    );
+  }, [transactions]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.debts, JSON.stringify(debts));
+  }, [debts]);
 
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth()); // 0–11
@@ -101,93 +119,6 @@ export default function App() {
   // Ref untuk input file Import JSON tersembunyi
   const fileInputRef = useRef(null);
 
-  // Dengarkan status Login Google
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setAuthLoading(false);
-    });
-    return () => unsubscribe();
-  }, []);
-
-  // Sinkronisasi Real-Time dari Firestore per User (onSnapshot)
-  useEffect(() => {
-    if (!user) {
-      setTransactions([]);
-      setDebts([]);
-      return;
-    }
-
-    setSyncing(true);
-    const userDocRef = doc(db, "users", user.uid, "data", "tracker");
-
-    const unsubscribe = onSnapshot(
-      userDocRef,
-      (snapshot) => {
-        if (snapshot.exists()) {
-          const data = snapshot.data();
-          setTransactions(
-            Array.isArray(data.smart_tracker_data)
-              ? data.smart_tracker_data
-              : []
-          );
-          setDebts(
-            Array.isArray(data.debt_tracker_data) ? data.debt_tracker_data : []
-          );
-        } else {
-          // Akun baru: mulai dari kosong
-          setTransactions([]);
-          setDebts([]);
-        }
-        setSyncing(false);
-      },
-      (error) => {
-        console.error("Gagal membaca data Firestore:", error);
-        setSyncing(false);
-      }
-    );
-
-    return () => unsubscribe();
-  }, [user]);
-
-  // Helper simpan perubahan ke Cloud Firestore
-  const saveToCloud = async (nextTransactions, nextDebts) => {
-    if (!user) return;
-    try {
-      const userDocRef = doc(db, "users", user.uid, "data", "tracker");
-      await setDoc(
-        userDocRef,
-        {
-          smart_tracker_data: nextTransactions,
-          debt_tracker_data: nextDebts,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-    } catch (error) {
-      console.error("Gagal menyimpan ke Firestore:", error);
-      alert("Gagal menyinkronkan data ke cloud. Periksa koneksi internetmu.");
-    }
-  };
-
-  // Handler Login Google dengan Popup
-  const handleLogin = async () => {
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (error) {
-      console.error("Gagal login Google:", error);
-      alert("Gagal masuk dengan Google: " + error.code);
-    }
-  };
-
-  const handleLogout = async () => {
-    try {
-      await signOut(auth);
-    } catch (error) {
-      console.error("Gagal logout:", error);
-    }
-  };
-
   // Otomatis pilih sub-kategori pertama saat kelompok berubah
   const handleGroupChange = (newGroup) => {
     setTxGroup(newGroup);
@@ -208,17 +139,13 @@ export default function App() {
       date: txDate || new Date().toISOString().split("T")[0],
     };
 
-    const nextTransactions = [newTx, ...transactions];
-    setTransactions(nextTransactions);
-    saveToCloud(nextTransactions, debts);
+    setTransactions((prev) => [newTx, ...prev]);
     setAmount("");
     setNote("");
   };
 
   const handleDelete = (id) => {
-    const nextTransactions = transactions.filter((tx) => tx.id !== id);
-    setTransactions(nextTransactions);
-    saveToCloud(nextTransactions, debts);
+    setTransactions((prev) => prev.filter((tx) => tx.id !== id));
   };
 
   const getEmoji = (subCatName) => {
@@ -295,7 +222,6 @@ export default function App() {
   const formatPct = (num) =>
     `${(Number.isFinite(num) ? num : 0).toFixed(2).replace(".", ",")}%`;
 
-  // Menjaga tab "Cek 10x" tetap membaca saldo/tabungan dengan aman
   const currentBalance = labaDitahan;
 
   // Logika Perhitungan Cek Kelayakan Beli (Aturan 10x)
@@ -366,9 +292,7 @@ export default function App() {
       isPaid: false,
     };
 
-    const nextDebts = [newDebt, ...debts];
-    setDebts(nextDebts);
-    saveToCloud(transactions, nextDebts);
+    setDebts((prev) => [newDebt, ...prev]);
     setDebtPerson("");
     setDebtAmount("");
     setDebtNote("");
@@ -376,27 +300,25 @@ export default function App() {
   };
 
   const handleToggleDebtPaid = (id) => {
-    const nextDebts = debts.map((item) =>
-      item.id === id ? { ...item, isPaid: !item.isPaid } : item
+    setDebts((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, isPaid: !item.isPaid } : item
+      )
     );
-    setDebts(nextDebts);
-    saveToCloud(transactions, nextDebts);
   };
 
   const handleDeleteDebt = (id) => {
-    const nextDebts = debts.filter((item) => item.id !== id);
-    setDebts(nextDebts);
-    saveToCloud(transactions, nextDebts);
+    setDebts((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleSettlePerson = (normalizedKey) => {
-    const nextDebts = debts.map((item) =>
-      item.person.trim().toLowerCase() === normalizedKey && !item.isPaid
-        ? { ...item, isPaid: true }
-        : item
+    setDebts((prev) =>
+      prev.map((item) =>
+        item.person.trim().toLowerCase() === normalizedKey && !item.isPaid
+          ? { ...item, isPaid: true }
+          : item
+      )
     );
-    setDebts(nextDebts);
-    saveToCloud(transactions, nextDebts);
   };
 
   // Logika Auto-Netting
@@ -473,13 +395,13 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  // Import & validasi file .json lalu langsung sinkron ke Firestore
+  // Import & validasi file .json ke localStorage
   const handleImportData = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = async (event) => {
+    reader.onload = (event) => {
       try {
         const parsed = JSON.parse(event.target?.result);
         const hasValidTransactions = Array.isArray(parsed?.smart_tracker_data);
@@ -497,7 +419,7 @@ export default function App() {
         }
 
         const confirmRestore = window.confirm(
-          "Data cloud saat ini akan diganti dengan data dari file backup. Lanjutkan?"
+          "Data saat ini akan diganti dengan data dari file backup. Lanjutkan?"
         );
         if (!confirmRestore) return;
 
@@ -508,10 +430,9 @@ export default function App() {
 
         setTransactions(nextTransactions);
         setDebts(nextDebts);
-        await saveToCloud(nextTransactions, nextDebts);
 
         alert(
-          `Data berhasil dipulihkan ke cloud! (${nextTransactions.length} transaksi & ${nextDebts.length} catatan utang-piutang).`
+          `Data berhasil dipulihkan! (${nextTransactions.length} transaksi & ${nextDebts.length} catatan utang-piutang).`
         );
       } catch {
         alert(
@@ -524,76 +445,6 @@ export default function App() {
 
     reader.readAsText(file);
   };
-
-  // Tampilan Loading saat memeriksa sesi login
-  if (authLoading) {
-    return (
-      <div className="min-h-screen bg-[#0B0F19] text-slate-200 flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
-          <p className="text-sm text-slate-400">Memuat sesi akun...</p>
-        </div>
-      </div>
-    );
-  }
-
-  // Tampilan Login Google jika belum masuk
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-[#0B0F19] text-slate-100 flex items-center justify-center p-4 font-sans">
-        <div className="fixed inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute -top-40 -left-40 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl" />
-          <div className="absolute top-1/3 -right-40 w-96 h-96 bg-emerald-500/15 rounded-full blur-3xl" />
-        </div>
-
-        <div className="relative w-full max-w-md p-8 rounded-3xl bg-slate-900/80 border border-white/10 backdrop-blur-xl text-center space-y-6 shadow-2xl">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-400/20 text-indigo-300 text-xs font-medium">
-            <Sparkles className="w-3.5 h-3.5" /> Cloud Sync Enabled
-          </div>
-
-          <div className="space-y-2">
-            <h1 className="text-3xl font-bold tracking-tight text-white">
-              Expense{" "}
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 via-sky-400 to-emerald-400">
-                & Saving Tracker
-              </span>
-            </h1>
-            <p className="text-sm text-slate-400">
-              Masuk dengan akun Google agar catatan keuangan, aturan 10x, dan
-              utang-piutangmu aman tersimpan di cloud serta sinkron otomatis di
-              HP & PC.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleLogin}
-            className="w-full py-3.5 px-4 rounded-2xl bg-white hover:bg-slate-100 text-slate-900 font-semibold text-sm flex items-center justify-center gap-3 shadow-lg transition cursor-pointer"
-          >
-            <svg className="w-5 h-5" viewBox="0 0 24 24">
-              <path
-                fill="#4285F4"
-                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-              />
-            </svg>
-            Masuk dengan Google
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-[#0B0F19] text-slate-100 p-4 pb-24 md:p-8 md:pb-8 font-sans selection:bg-indigo-500/30">
@@ -610,9 +461,6 @@ export default function App() {
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-400/20 text-indigo-300 text-xs font-medium mb-2">
               <Sparkles className="w-3.5 h-3.5" /> Smart Money Detector
-              {syncing && (
-                <Loader2 className="w-3 h-3 animate-spin ml-1 text-emerald-400" />
-              )}
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-white">
               Expense{" "}
@@ -625,64 +473,35 @@ export default function App() {
             </p>
           </div>
 
-          <div className="flex flex-col sm:items-end gap-3">
-            {/* Info Akun Google & Logout */}
-            <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-2xl bg-slate-900/80 border border-white/10 backdrop-blur-md">
-              {user.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName || "User"}
-                  className="w-6 h-6 rounded-full border border-white/20"
-                />
-              ) : (
-                <div className="w-6 h-6 rounded-full bg-indigo-500/30 flex items-center justify-center text-xs font-bold text-indigo-200">
-                  {(user.displayName || user.email || "U")[0].toUpperCase()}
-                </div>
-              )}
-              <span className="text-xs font-medium text-slate-200 max-w-[140px] truncate">
-                {user.displayName || user.email}
-              </span>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] font-semibold transition cursor-pointer"
-                title="Keluar dari akun"
-              >
-                <LogOut className="w-3 h-3" />
-                Keluar
-              </button>
-            </div>
+          {/* Tombol Export & Import JSON */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportData}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-indigo-400/40 text-slate-200 hover:text-white text-xs font-medium backdrop-blur-md transition cursor-pointer"
+              title="Backup data ke file JSON"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-400" />
+              Export
+            </button>
 
-            {/* Tombol Export & Import JSON */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleExportData}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-indigo-400/40 text-slate-200 hover:text-white text-xs font-medium backdrop-blur-md transition cursor-pointer"
-                title="Backup data ke file JSON"
-              >
-                <Download className="w-3.5 h-3.5 text-emerald-400" />
-                Export
-              </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-sky-400/40 text-slate-200 hover:text-white text-xs font-medium backdrop-blur-md transition cursor-pointer"
+              title="Pulihkan data dari file JSON"
+            >
+              <Upload className="w-3.5 h-3.5 text-sky-400" />
+              Import
+            </button>
 
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-sky-400/40 text-slate-200 hover:text-white text-xs font-medium backdrop-blur-md transition cursor-pointer"
-                title="Pulihkan data dari file JSON"
-              >
-                <Upload className="w-3.5 h-3.5 text-sky-400" />
-                Import
-              </button>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json"
-                onChange={handleImportData}
-                className="hidden"
-              />
-            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json"
+              onChange={handleImportData}
+              className="hidden"
+            />
           </div>
         </header>
 
