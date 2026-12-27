@@ -1,11 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Plus,
   Trash2,
   Wallet,
   ShieldCheck,
-  Flame,
-  PiggyBank,
   Sparkles,
   ArrowUpRight,
   ArrowDownRight,
@@ -15,16 +13,38 @@ import {
   AlertTriangle,
   Handshake,
   RotateCcw,
+  Download,
+  Upload,
 } from "lucide-react";
 
-const CATEGORIES = [
-  { name: "Makan & Minum", emoji: "🍜" },
-  { name: "Transport", emoji: "🛵" },
-  { name: "Nongkrong", emoji: "☕" },
-  { name: "Langganan", emoji: "📺" },
-  { name: "Belanja", emoji: "🛍️" },
-  { name: "Tagihan", emoji: "💡" },
-  { name: "Lainnya", emoji: "📦" },
+const GROUPS = [
+  { key: "Pendapatan", label: "Pendapatan", emoji: "💰" },
+  { key: "Biaya Operasional", label: "Biaya Operasional", emoji: "🛠️" },
+  { key: "Dividen (Hadiah)", label: "Dividen (Hadiah)", emoji: "🎁" },
+];
+
+const SUB_CATEGORIES = {
+  Pendapatan: [
+    { name: "Uang Saku", emoji: "💵" },
+    { name: "Freelance", emoji: "💻" },
+  ],
+  "Biaya Operasional": [
+    { name: "Biaya Transportasi (Gojek, Gofood, Shopeefood)", emoji: "🛵" },
+    { name: "Bensin", emoji: "⛽" },
+    { name: "Biaya Kos", emoji: "🏠" },
+    { name: "Makan", emoji: "🍜" },
+    { name: "Galon", emoji: "💧" },
+  ],
+  "Dividen (Hadiah)": [
+    { name: "Shoping", emoji: "🛍️" },
+    { name: "Jajan", emoji: "☕" },
+    { name: "Games", emoji: "🎮" },
+  ],
+};
+
+const MONTH_NAMES = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember",
 ];
 
 export default function App() {
@@ -33,13 +53,19 @@ export default function App() {
     return saved ? JSON.parse(saved) : [];
   });
 
-  const [type, setType] = useState("expense");
+  const now = new Date();
+  const [selectedMonth, setSelectedMonth] = useState(now.getMonth()); // 0–11
+  const [selectedYear, setSelectedYear] = useState(now.getFullYear());
+
+  // State Form Catat Transaksi sesuai Excel
+  const [txDate, setTxDate] = useState(() => now.toISOString().split("T")[0]);
+  const [txGroup, setTxGroup] = useState("Biaya Operasional");
+  const [txSubCategory, setTxSubCategory] = useState(
+    SUB_CATEGORIES["Biaya Operasional"][0].name
+  );
   const [amount, setAmount] = useState("");
-  const [category, setCategory] = useState("Makan & Minum");
-  const [priority, setPriority] = useState("want"); // "need" | "want"
   const [note, setNote] = useState("");
-  const [cutPercent, setCutPercent] = useState(30);
-  const [filterPriority, setFilterPriority] = useState("all"); // "all" | "income" | "need" | "want"
+  const [filterGroup, setFilterGroup] = useState("all"); // "all" | "Pendapatan" | "Biaya Operasional" | "Dividen (Hadiah)"
 
   // State untuk Cek Kelayakan Beli (Aturan 10x)
   const [itemName, setItemName] = useState("");
@@ -64,6 +90,9 @@ export default function App() {
   // State untuk navigasi tab responsif ("transaksi" | "cek10x" | "utang")
   const [activeTab, setActiveTab] = useState("transaksi");
 
+  // Ref untuk input file Import JSON tersembunyi
+  const fileInputRef = useRef(null);
+
   useEffect(() => {
     localStorage.setItem("smart_tracker_data", JSON.stringify(transactions));
   }, [transactions]);
@@ -72,18 +101,24 @@ export default function App() {
     localStorage.setItem("debt_tracker_data", JSON.stringify(debts));
   }, [debts]);
 
+  // Otomatis pilih sub-kategori pertama saat kelompok berubah
+  const handleGroupChange = (newGroup) => {
+    setTxGroup(newGroup);
+    setTxSubCategory(SUB_CATEGORIES[newGroup][0].name);
+  };
+
   const handleAdd = (e) => {
     e.preventDefault();
     if (!amount || Number(amount) <= 0) return;
 
     const newTx = {
       id: Date.now(),
-      type,
+      group: txGroup,
+      category: txSubCategory,
+      type: txGroup === "Pendapatan" ? "income" : "expense",
       amount: Number(amount),
-      category: type === "income" ? "Pemasukan" : category,
-      priority: type === "income" ? "income" : priority,
-      note: note.trim() || (type === "income" ? "Pemasukan" : category),
-      date: new Date().toISOString().split("T")[0],
+      note: note.trim() || txSubCategory,
+      date: txDate || new Date().toISOString().split("T")[0],
     };
 
     setTransactions([newTx, ...transactions]);
@@ -95,50 +130,82 @@ export default function App() {
     setTransactions(transactions.filter((tx) => tx.id !== id));
   };
 
-  const getEmoji = (catName) => {
-    if (catName === "Pemasukan") return "💰";
-    const found = CATEGORIES.find((c) => c.name === catName);
-    return found ? found.emoji : "📦";
+  const getEmoji = (subCatName) => {
+    for (const grp of Object.values(SUB_CATEGORIES)) {
+      const found = grp.find((c) => c.name === subCatName);
+      if (found) return found.emoji;
+    }
+    return "📦";
   };
 
-  // Perhitungan Utama
-  const totalIncome = transactions
-    .filter((t) => t.type === "income")
-    .reduce((acc, t) => acc + t.amount, 0);
+  // Normalisasi transaksi lama (jika ada) agar tetap terbaca aman
+  const getTxGroup = (tx) => {
+    if (tx.group) return tx.group;
+    if (tx.type === "income") return "Pendapatan";
+    if (tx.priority === "want") return "Dividen (Hadiah)";
+    return "Biaya Operasional";
+  };
 
-  const totalNeed = transactions
-    .filter((t) => t.type === "expense" && t.priority === "need")
-    .reduce((acc, t) => acc + t.amount, 0);
-
-  const totalWant = transactions
-    .filter((t) => t.type === "expense" && t.priority === "want")
-    .reduce((acc, t) => acc + t.amount, 0);
-
-  const totalExpense = totalNeed + totalWant;
-  const currentBalance = totalIncome - totalExpense;
-  const potentialExtraSaving = Math.round((totalWant * cutPercent) / 100);
-  const projectedBalance = currentBalance + potentialExtraSaving;
-
-  // Persentase untuk visual progress bar
-  const needPct = totalExpense > 0 ? Math.round((totalNeed / totalExpense) * 100) : 0;
-  const wantPct = totalExpense > 0 ? 100 - needPct : 0;
-
-  // Cari kategori keinginan paling boros
-  const wantByCategory = transactions
-    .filter((t) => t.type === "expense" && t.priority === "want")
-    .reduce((acc, t) => {
-      acc[t.category] = (acc[t.category] || 0) + t.amount;
-      return acc;
-    }, {});
-
-  const topLeak = Object.entries(wantByCategory).sort((a, b) => b[1] - a[1])[0];
-
-  const filteredTransactions = transactions.filter((tx) => {
-    if (filterPriority === "all") return true;
-    return tx.priority === filterPriority;
+  // Filter transaksi berdasarkan Bulan & Tahun terpilih
+  const monthlyTransactions = transactions.filter((tx) => {
+    if (!tx.date) return false;
+    const [y, m] = tx.date.split("-").map(Number);
+    return y === selectedYear && m - 1 === selectedMonth;
   });
 
-  const formatRp = (num) => "Rp " + num.toLocaleString("id-ID");
+  // Perhitungan Utama (Bulanan sesuai Excel)
+  const totalPendapatan = monthlyTransactions
+    .filter((t) => getTxGroup(t) === "Pendapatan")
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  const totalOperasional = monthlyTransactions
+    .filter((t) => getTxGroup(t) === "Biaya Operasional")
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  const totalDividen = monthlyTransactions
+    .filter((t) => getTxGroup(t) === "Dividen (Hadiah)")
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  const labaDitahan = totalPendapatan - totalOperasional - totalDividen;
+  const savingRate =
+    totalPendapatan > 0 ? (labaDitahan / totalPendapatan) * 100 : 0;
+  const isNormalSavingRate = savingRate >= 60;
+
+  // Hitung total per sub-kategori pada bulan terpilih
+  const getSubTotal = (groupKey, subName) =>
+    monthlyTransactions
+      .filter((t) => getTxGroup(t) === groupKey && t.category === subName)
+      .reduce((acc, t) => acc + t.amount, 0);
+
+  // Daftar tahun unik untuk dropdown (termasuk tahun saat ini & 2027)
+  const availableYears = Array.from(
+    new Set([
+      now.getFullYear(),
+      2027,
+      ...transactions
+        .map((t) => (t.date ? Number(t.date.split("-")[0]) : null))
+        .filter(Boolean),
+    ])
+  ).sort((a, b) => a - b);
+
+  const filteredTransactions = monthlyTransactions.filter((tx) => {
+    if (filterGroup === "all") return true;
+    return getTxGroup(tx) === filterGroup;
+  });
+
+  // Format Rupiah tanpa desimal (Rp0) & Persentase 2 desimal (0,00%)
+  const formatRp = (num) => {
+    const val = Math.round(num || 0);
+    return val < 0
+      ? `-Rp${Math.abs(val).toLocaleString("id-ID")}`
+      : `Rp${val.toLocaleString("id-ID")}`;
+  };
+
+  const formatPct = (num) =>
+    `${(Number.isFinite(num) ? num : 0).toFixed(2).replace(".", ",")}%`;
+
+  // Menjaga tab "Cek 10x" tetap membaca saldo/tabungan dengan aman
+  const currentBalance = labaDitahan;
 
   // Logika Perhitungan Cek Kelayakan Beli (Aturan 10x)
   const formatRupiah = (num) =>
@@ -290,6 +357,88 @@ export default function App() {
     { key: "utang", label: "Utang", icon: Handshake },
   ];
 
+  // Export seluruh data (transaksi & utang-piutang) ke file .json
+  const handleExportData = () => {
+    const today = new Date().toISOString().split("T")[0];
+    const backupPayload = {
+      app: "Expense & Saving Tracker",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      smart_tracker_data: transactions,
+      debt_tracker_data: debts,
+    };
+
+    const blob = new Blob([JSON.stringify(backupPayload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `backup-expense-tracker-${today}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // Import & validasi file .json lalu pulihkan ke state dan localStorage
+  const handleImportData = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const parsed = JSON.parse(event.target?.result);
+
+        // Validasi struktur file JSON
+        const hasValidTransactions = Array.isArray(parsed?.smart_tracker_data);
+        const hasValidDebts = Array.isArray(parsed?.debt_tracker_data);
+
+        if (
+          !parsed ||
+          typeof parsed !== "object" ||
+          (!hasValidTransactions && !hasValidDebts)
+        ) {
+          alert(
+            "Format file JSON tidak valid! Pastikan kamu memilih file backup dari Expense & Saving Tracker."
+          );
+          return;
+        }
+
+        const confirmRestore = window.confirm(
+          "Data saat ini akan diganti dengan data dari file backup. Lanjutkan?"
+        );
+        if (!confirmRestore) return;
+
+        const nextTransactions = hasValidTransactions
+          ? parsed.smart_tracker_data
+          : [];
+        const nextDebts = hasValidDebts ? parsed.debt_tracker_data : [];
+
+        setTransactions(nextTransactions);
+        setDebts(nextDebts);
+        localStorage.setItem(
+          "smart_tracker_data",
+          JSON.stringify(nextTransactions)
+        );
+        localStorage.setItem("debt_tracker_data", JSON.stringify(nextDebts));
+
+        alert(
+          `Data berhasil dipulihkan! (${nextTransactions.length} transaksi & ${nextDebts.length} catatan utang-piutang).`
+        );
+      } catch {
+        alert(
+          "Gagal membaca file! Pastikan file yang dipilih berformat .json yang valid."
+        );
+      } finally {
+        e.target.value = "";
+      }
+    };
+
+    reader.readAsText(file);
+  };
+
   return (
     <div className="min-h-screen bg-[#0B0F19] text-slate-100 p-4 pb-24 md:p-8 md:pb-8 font-sans selection:bg-indigo-500/30">
       {/* Efek cahaya latar belakang */}
@@ -313,103 +462,170 @@ export default function App() {
               </span>
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              Lacak kebocoran pengeluaran dan ubah jadi tabungan nyata.
+              Lacak keuangan bulanan dengan struktur siap salin ke Excel.
             </p>
           </div>
 
-          {topLeak && (
-            <div className="flex items-center gap-3 px-4 py-3 rounded-2xl bg-amber-500/10 border border-amber-500/25 backdrop-blur-md">
-              <div className="p-2 rounded-xl bg-amber-500/20 text-amber-400">
-                <Flame className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="text-[11px] uppercase tracking-wider text-amber-300/80 font-semibold">
-                  Paling Boros (Keinginan)
-                </p>
-                <p className="text-sm font-bold text-white">
-                  {getEmoji(topLeak[0])} {topLeak[0]} •{" "}
-                  <span className="text-amber-400">{formatRp(topLeak[1])}</span>
-                </p>
-              </div>
+          <div className="flex flex-col sm:items-end gap-3">
+            {/* Tombol Export & Import JSON */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportData}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-indigo-400/40 text-slate-200 hover:text-white text-xs font-medium backdrop-blur-md transition cursor-pointer"
+                title="Backup data ke file JSON"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-400" />
+                Export
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-sky-400/40 text-slate-200 hover:text-white text-xs font-medium backdrop-blur-md transition cursor-pointer"
+                title="Pulihkan data dari file JSON"
+              >
+                <Upload className="w-3.5 h-3.5 text-sky-400" />
+                Import
+              </button>
+
+              {/* Input file tersembunyi */}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json"
+                onChange={handleImportData}
+                className="hidden"
+              />
             </div>
-          )}
+          </div>
         </header>
 
-        {/* Bento Grid: Ringkasan Atas (Selalu tampil di semua tab) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-          {/* Saldo Saat Ini */}
-          <div className="p-4 md:p-5 rounded-2xl bg-slate-900/70 border border-white/10 backdrop-blur-md hover:border-white/20 transition">
-            <div className="flex items-center justify-between mb-2 md:mb-3">
-              <span className="text-[11px] md:text-xs font-medium text-slate-400">
-                Sisa Uang Saat Ini
-              </span>
-              <div className="p-1.5 md:p-2 rounded-xl bg-sky-500/15 text-sky-400">
-                <Wallet className="w-3.5 h-3.5 md:w-4 md:h-4" />
-              </div>
-            </div>
-            <p
-              className={`text-lg md:text-2xl font-bold tracking-tight ${
-                currentBalance < 0 ? "text-rose-400" : "text-white"
-              }`}
+        {/* Filter Bulan & Tahun */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs font-medium text-slate-400">
+            Rekap Periode:{" "}
+            <strong className="text-white">
+              {MONTH_NAMES[selectedMonth]} {selectedYear}
+            </strong>
+          </p>
+          <div className="flex items-center gap-2">
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(Number(e.target.value))}
+              className="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 text-white text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
             >
-              {formatRp(currentBalance)}
-            </p>
-            <p className="text-[10px] md:text-xs text-slate-500 mt-1">
-              Pemasukan dikurangi keluar
-            </p>
+              {MONTH_NAMES.map((m, idx) => (
+                <option key={m} value={idx} className="bg-slate-900">
+                  {m}
+                </option>
+              ))}
+            </select>
+            <select
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              className="px-3 py-1.5 rounded-xl bg-slate-900/80 border border-white/10 text-white text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
+            >
+              {availableYears.map((yr) => (
+                <option key={yr} value={yr} className="bg-slate-900">
+                  {yr}
+                </option>
+              ))}
+            </select>
           </div>
+        </div>
 
-          {/* Pemasukan */}
+        {/* Bento Grid: 4 Kartu Ringkasan Atas sesuai Excel */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+          {/* 1. Pendapatan */}
           <div className="p-4 md:p-5 rounded-2xl bg-slate-900/70 border border-white/10 backdrop-blur-md hover:border-emerald-500/30 transition">
             <div className="flex items-center justify-between mb-2 md:mb-3">
               <span className="text-[11px] md:text-xs font-medium text-slate-400">
-                Total Pemasukan
+                Pendapatan
               </span>
               <div className="p-1.5 md:p-2 rounded-xl bg-emerald-500/15 text-emerald-400">
                 <ArrowUpRight className="w-3.5 h-3.5 md:w-4 md:h-4" />
               </div>
             </div>
             <p className="text-lg md:text-2xl font-bold tracking-tight text-emerald-400">
-              {formatRp(totalIncome)}
+              {formatRp(totalPendapatan)}
             </p>
             <p className="text-[10px] md:text-xs text-slate-500 mt-1">
-              Sumber dana masuk
+              Uang Saku & Freelance
             </p>
           </div>
 
-          {/* Pengeluaran Wajib */}
-          <div className="p-4 md:p-5 rounded-2xl bg-slate-900/70 border border-white/10 backdrop-blur-md hover:border-slate-500/30 transition">
+          {/* 2. Biaya Operasional */}
+          <div className="p-4 md:p-5 rounded-2xl bg-slate-900/70 border border-white/10 backdrop-blur-md hover:border-sky-500/30 transition">
             <div className="flex items-center justify-between mb-2 md:mb-3">
               <span className="text-[11px] md:text-xs font-medium text-slate-400">
-                Pengeluaran Wajib
+                Biaya Operasional
               </span>
-              <div className="p-1.5 md:p-2 rounded-xl bg-slate-700/50 text-slate-300">
+              <div className="p-1.5 md:p-2 rounded-xl bg-sky-500/15 text-sky-400">
                 <ShieldCheck className="w-3.5 h-3.5 md:w-4 md:h-4" />
               </div>
             </div>
             <p className="text-lg md:text-2xl font-bold tracking-tight text-slate-100">
-              {formatRp(totalNeed)}
+              {formatRp(totalOperasional)}
             </p>
             <p className="text-[10px] md:text-xs text-slate-500 mt-1">
-              {needPct}% dari pengeluaran
+              Kebutuhan rutin bulanan
             </p>
           </div>
 
-          {/* Pengeluaran Keinginan */}
+          {/* 3. Dividen (Hadiah) */}
           <div className="p-4 md:p-5 rounded-2xl bg-gradient-to-br from-amber-500/15 to-slate-900/80 border border-amber-500/30 backdrop-blur-md hover:border-amber-400/50 transition">
             <div className="flex items-center justify-between mb-2 md:mb-3">
               <span className="text-[11px] md:text-xs font-medium text-amber-300">
-                Keinginan (Target Cut)
+                Dividen (Hadiah)
               </span>
               <div className="p-1.5 md:p-2 rounded-xl bg-amber-500/20 text-amber-400">
                 <ArrowDownRight className="w-3.5 h-3.5 md:w-4 md:h-4" />
               </div>
             </div>
             <p className="text-lg md:text-2xl font-bold tracking-tight text-amber-400">
-              {formatRp(totalWant)}
+              {formatRp(totalDividen)}
             </p>
             <p className="text-[10px] md:text-xs text-amber-200/70 mt-1">
-              {wantPct}% dari pengeluaran
+              Shoping, Jajan, Games
+            </p>
+          </div>
+
+          {/* 4. Laba Ditahan & Margin */}
+          <div
+            className={`p-4 md:p-5 rounded-2xl border backdrop-blur-md transition ${
+              isNormalSavingRate
+                ? "bg-emerald-500/10 border-emerald-500/35"
+                : "bg-slate-900/70 border-white/10"
+            }`}
+          >
+            <div className="flex items-center justify-between mb-2 md:mb-3">
+              <span className="text-[11px] md:text-xs font-medium text-slate-300">
+                Laba Ditahan
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  isNormalSavingRate
+                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                    : "bg-slate-800 text-slate-300 border border-white/10"
+                }`}
+              >
+                {formatPct(savingRate)}
+              </span>
+            </div>
+            <p
+              className={`text-lg md:text-2xl font-bold tracking-tight ${
+                labaDitahan < 0
+                  ? "text-rose-400"
+                  : isNormalSavingRate
+                  ? "text-emerald-400"
+                  : "text-white"
+              }`}
+            >
+              {formatRp(labaDitahan)}
+            </p>
+            <p className="text-[10px] md:text-xs text-slate-400 mt-1">
+              Saving Rate (60–70% Normal)
             </p>
           </div>
         </div>
@@ -439,107 +655,101 @@ export default function App() {
 
         {/* TAB 1: TRANSAKSI */}
         {activeTab === "transaksi" && (
-          <>
-            {/* Simulasi Pangkas & Rasio Pengeluaran */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              {/* Card Simulasi (Lebar 2 kolom) */}
-              <div className="lg:col-span-2 p-6 rounded-3xl bg-gradient-to-br from-indigo-600 via-indigo-700 to-slate-900 border border-indigo-400/30 shadow-xl shadow-indigo-950/50 flex flex-col justify-between">
+          <div className="space-y-6">
+            {/* Tabel Rekap Bulanan "Siap Salin ke Excel" */}
+            <div className="p-6 rounded-3xl bg-slate-900/70 border border-white/10 backdrop-blur-md space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2 text-indigo-100 font-semibold">
-                      <div className="p-2 rounded-xl bg-white/10">
-                        <PiggyBank className="w-5 h-5" />
-                      </div>
-                      Simulasi Pangkas Pengeluaran
-                    </div>
-                    <span className="px-3 py-1 rounded-full bg-white/15 text-white text-sm font-bold">
-                      Cut {cutPercent}%
-                    </span>
-                  </div>
-                  <p className="text-sm text-indigo-100/90 leading-relaxed mb-6">
-                    Kalau kamu menahan{" "}
-                    <strong className="text-white">{cutPercent}%</strong> dari
-                    pengeluaran kategori{" "}
-                    <strong className="text-amber-300">Keinginan</strong>, kamu
-                    langsung menyelamatkan{" "}
-                    <strong className="text-emerald-300">
-                      {formatRp(potentialExtraSaving)}
-                    </strong>{" "}
-                    ekstra untuk masuk tabungan.
+                  <h2 className="text-base font-semibold text-white">
+                    Rekap Bulanan (Siap Salin ke Excel)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Urutan baris sama persis dengan tabel Excel periode{" "}
+                    {MONTH_NAMES[selectedMonth]} {selectedYear}.
                   </p>
                 </div>
-
-                <div className="space-y-4">
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    step="5"
-                    value={cutPercent}
-                    onChange={(e) => setCutPercent(Number(e.target.value))}
-                    className="w-full h-2 bg-indigo-950/80 rounded-lg appearance-none cursor-pointer accent-emerald-400"
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
-                    <span className="text-indigo-200">
-                      Geser persentase untuk simulasi
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-indigo-200">
-                        Proyeksi Total Tabungan:
-                      </span>
-                      <span className="text-base font-bold text-emerald-300">
-                        {formatRp(projectedBalance)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                <span className="px-3 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-400/20 text-xs font-semibold">
+                  {MONTH_NAMES[selectedMonth].slice(0, 3)} {selectedYear}
+                </span>
               </div>
 
-              {/* Card Rasio Visual */}
-              <div className="p-6 rounded-3xl bg-slate-900/70 border border-white/10 backdrop-blur-md flex flex-col justify-center">
-                <h3 className="text-sm font-semibold text-white mb-1">
-                  Komposisi Pengeluaran
-                </h3>
-                <p className="text-xs text-slate-400 mb-5">
-                  Perbandingan Wajib vs. Keinginan
-                </p>
+              <div className="overflow-x-auto rounded-2xl border border-white/10">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-950/90 text-slate-300 border-b border-white/10">
+                      <th className="py-2.5 px-4 font-semibold">
+                        {selectedYear}
+                      </th>
+                      <th className="py-2.5 px-4 font-semibold text-right text-amber-300">
+                        {MONTH_NAMES[selectedMonth].slice(0, 3)}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {GROUPS.map((grp) => {
+                      const grpTotal =
+                        grp.key === "Pendapatan"
+                          ? totalPendapatan
+                          : grp.key === "Biaya Operasional"
+                          ? totalOperasional
+                          : totalDividen;
 
-                {/* Stacked Bar */}
-                <div className="h-4 w-full rounded-full bg-slate-800 overflow-hidden flex mb-4">
-                  <div
-                    style={{ width: `${needPct}%` }}
-                    className="bg-gradient-to-r from-sky-500 to-indigo-400 transition-all duration-500"
-                  />
-                  <div
-                    style={{ width: `${wantPct}%` }}
-                    className="bg-gradient-to-r from-amber-400 to-orange-500 transition-all duration-500"
-                  />
-                </div>
+                      return (
+                        <React.Fragment key={grp.key}>
+                          <tr className="bg-sky-500/15 font-bold text-white">
+                            <td className="py-2 px-4">{grp.label}</td>
+                            <td className="py-2 px-4 text-right">
+                              {formatRp(grpTotal)}
+                            </td>
+                          </tr>
+                          {SUB_CATEGORIES[grp.key].map((sub) => (
+                            <tr
+                              key={sub.name}
+                              className="bg-slate-950/40 hover:bg-slate-800/40 text-slate-300"
+                            >
+                              <td className="py-1.5 pl-8 pr-4">{sub.name}</td>
+                              <td className="py-1.5 px-4 text-right">
+                                {formatRp(getSubTotal(grp.key, sub.name))}
+                              </td>
+                            </tr>
+                          ))}
+                        </React.Fragment>
+                      );
+                    })}
 
-                <div className="space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-2 text-slate-300">
-                      <span className="w-2.5 h-2.5 rounded-full bg-sky-400" />{" "}
-                      Wajib (Need)
-                    </span>
-                    <span className="font-semibold text-white">{needPct}%</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-2 text-slate-300">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />{" "}
-                      Keinginan (Want)
-                    </span>
-                    <span className="font-semibold text-amber-400">
-                      {wantPct}%
-                    </span>
-                  </div>
-                </div>
+                    {/* Baris Laba Ditahan */}
+                    <tr className="bg-emerald-500/15 font-bold text-emerald-300 border-t border-emerald-500/30">
+                      <td className="py-2.5 px-4">
+                        Laba Ditahan (Uang bersih atau tabung)
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        {formatRp(labaDitahan)}
+                      </td>
+                    </tr>
+
+                    {/* Baris Margin (Saving Rate) */}
+                    <tr className="bg-amber-500/15 font-bold border-t border-amber-500/30">
+                      <td className="py-2.5 px-4 text-amber-200">
+                        Margin (Saving Rate (60-70% Normal))
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right ${
+                          isNormalSavingRate
+                            ? "text-emerald-400"
+                            : "text-amber-300"
+                        }`}
+                      >
+                        {formatPct(savingRate)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
 
-            {/* Bagian Bawah: Form & Riwayat */}
+            {/* Form Input & Riwayat Transaksi */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Form Input */}
+              {/* Form Catat Transaksi */}
               <form
                 onSubmit={handleAdd}
                 className="lg:col-span-4 p-6 rounded-3xl bg-slate-900/70 border border-white/10 backdrop-blur-md space-y-4 h-fit"
@@ -551,30 +761,59 @@ export default function App() {
                   Catat Transaksi
                 </h2>
 
-                {/* Segmented Toggle */}
-                <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-950/80 border border-white/5">
-                  <button
-                    type="button"
-                    onClick={() => setType("expense")}
-                    className={`py-2 text-xs rounded-lg font-semibold transition ${
-                      type === "expense"
-                        ? "bg-slate-800 text-white shadow"
-                        : "text-slate-400 hover:text-slate-200"
-                    }`}
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">
+                    Tanggal
+                  </label>
+                  <input
+                    type="date"
+                    value={txDate}
+                    onChange={(e) => setTxDate(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-950/70 border border-white/10 text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">
+                    Kelompok
+                  </label>
+                  <select
+                    value={txGroup}
+                    onChange={(e) => handleGroupChange(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-950/70 border border-white/10 text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
                   >
-                    Pengeluaran
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setType("income")}
-                    className={`py-2 text-xs rounded-lg font-semibold transition ${
-                      type === "income"
-                        ? "bg-emerald-600 text-white shadow"
-                        : "text-slate-400 hover:text-slate-200"
-                    }`}
+                    {GROUPS.map((grp) => (
+                      <option
+                        key={grp.key}
+                        value={grp.key}
+                        className="bg-slate-900"
+                      >
+                        {grp.emoji} {grp.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">
+                    Sub-Kategori
+                  </label>
+                  <select
+                    value={txSubCategory}
+                    onChange={(e) => setTxSubCategory(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-950/70 border border-white/10 text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
                   >
-                    Pemasukan
-                  </button>
+                    {SUB_CATEGORIES[txGroup].map((sub) => (
+                      <option
+                        key={sub.name}
+                        value={sub.name}
+                        className="bg-slate-900"
+                      >
+                        {sub.emoji} {sub.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>
@@ -583,6 +822,7 @@ export default function App() {
                   </label>
                   <input
                     type="number"
+                    min="1"
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                     placeholder="Contoh: 25000"
@@ -591,70 +831,15 @@ export default function App() {
                   />
                 </div>
 
-                {type === "expense" && (
-                  <>
-                    <div>
-                      <label className="block text-xs text-slate-400 mb-1.5">
-                        Kategori
-                      </label>
-                      <select
-                        value={category}
-                        onChange={(e) => setCategory(e.target.value)}
-                        className="w-full px-4 py-2.5 rounded-xl bg-slate-950/70 border border-white/10 text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
-                      >
-                        {CATEGORIES.map((cat) => (
-                          <option
-                            key={cat.name}
-                            value={cat.name}
-                            className="bg-slate-900"
-                          >
-                            {cat.emoji} {cat.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs text-slate-400 mb-1.5">
-                        Sifat Pengeluaran
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setPriority("need")}
-                          className={`py-2 text-xs rounded-xl border font-semibold transition ${
-                            priority === "need"
-                              ? "bg-sky-500/20 text-sky-300 border-sky-400/50"
-                              : "bg-slate-950/50 text-slate-400 border-white/10 hover:border-white/20"
-                          }`}
-                        >
-                          🛡️ Wajib
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPriority("want")}
-                          className={`py-2 text-xs rounded-xl border font-semibold transition ${
-                            priority === "want"
-                              ? "bg-amber-500/20 text-amber-300 border-amber-400/50"
-                              : "bg-slate-950/50 text-slate-400 border-white/10 hover:border-white/20"
-                          }`}
-                        >
-                          🔥 Keinginan
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                )}
-
                 <div>
                   <label className="block text-xs text-slate-400 mb-1.5">
-                    Catatan
+                    Catatan (opsional)
                   </label>
                   <input
                     type="text"
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
-                    placeholder="Misal: Es kopi susu"
+                    placeholder="Misal: Nasi goreng depan kos"
                     className="w-full px-4 py-2.5 rounded-xl bg-slate-950/70 border border-white/10 text-white placeholder-slate-500 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
                   />
                 </div>
@@ -667,26 +852,26 @@ export default function App() {
                 </button>
               </form>
 
-              {/* Daftar Riwayat */}
+              {/* Daftar Riwayat Bulan Terpilih */}
               <div className="lg:col-span-8 p-6 rounded-3xl bg-slate-900/70 border border-white/10 backdrop-blur-md">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
                   <h2 className="text-base font-semibold text-white">
-                    Riwayat Transaksi
+                    Riwayat {MONTH_NAMES[selectedMonth]} {selectedYear}
                   </h2>
 
-                  {/* Filter Pill */}
                   <div className="flex flex-wrap gap-1.5">
                     {[
                       { key: "all", label: "Semua" },
-                      { key: "want", label: "Keinginan" },
-                      { key: "need", label: "Wajib" },
-                      { key: "income", label: "Pemasukan" },
+                      { key: "Pendapatan", label: "Pendapatan" },
+                      { key: "Biaya Operasional", label: "Operasional" },
+                      { key: "Dividen (Hadiah)", label: "Dividen" },
                     ].map((tab) => (
                       <button
                         key={tab.key}
-                        onClick={() => setFilterPriority(tab.key)}
-                        className={`px-3 py-1 rounded-full text-xs font-medium transition ${
-                          filterPriority === tab.key
+                        type="button"
+                        onClick={() => setFilterGroup(tab.key)}
+                        className={`px-3 py-1 rounded-full text-xs font-medium transition cursor-pointer ${
+                          filterGroup === tab.key
                             ? "bg-white text-slate-950"
                             : "bg-slate-800/80 text-slate-400 hover:text-white"
                         }`}
@@ -701,71 +886,73 @@ export default function App() {
                   <div className="text-center py-14 text-slate-500">
                     <Search className="w-8 h-8 mx-auto mb-2 opacity-40" />
                     <p className="text-sm">
-                      Belum ada transaksi di filter ini.
+                      Belum ada transaksi di bulan dan filter ini.
                     </p>
                   </div>
                 ) : (
                   <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
-                    {filteredTransactions.map((tx) => (
-                      <div
-                        key={tx.id}
-                        className="group flex items-center justify-between p-3.5 rounded-2xl bg-slate-950/60 border border-white/5 hover:border-white/15 hover:bg-slate-800/40 transition"
-                      >
-                        <div className="flex items-center gap-3.5">
-                          <div className="w-10 h-10 rounded-xl bg-slate-800/80 flex items-center justify-center text-lg">
-                            {getEmoji(tx.category)}
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-sm text-white">
-                                {tx.note}
-                              </span>
-                              {tx.type === "expense" && (
+                    {filteredTransactions.map((tx) => {
+                      const grp = getTxGroup(tx);
+                      return (
+                        <div
+                          key={tx.id}
+                          className="group flex items-center justify-between p-3.5 rounded-2xl bg-slate-950/60 border border-white/5 hover:border-white/15 hover:bg-slate-800/40 transition"
+                        >
+                          <div className="flex items-center gap-3.5">
+                            <div className="w-10 h-10 rounded-xl bg-slate-800/80 flex items-center justify-center text-lg">
+                              {getEmoji(tx.category)}
+                            </div>
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-sm text-white">
+                                  {tx.note}
+                                </span>
                                 <span
                                   className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                                    tx.priority === "want"
+                                    grp === "Pendapatan"
+                                      ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/20"
+                                      : grp === "Dividen (Hadiah)"
                                       ? "bg-amber-500/15 text-amber-300 border border-amber-500/20"
                                       : "bg-sky-500/15 text-sky-300 border border-sky-500/20"
                                   }`}
                                 >
-                                  {tx.priority === "want"
-                                    ? "Keinginan"
-                                    : "Wajib"}
+                                  {grp}
                                 </span>
-                              )}
+                              </div>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                {tx.category} • {tx.date}
+                              </p>
                             </div>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                              {tx.category} • {tx.date}
-                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            <span
+                              className={`text-sm font-bold ${
+                                grp === "Pendapatan"
+                                  ? "text-emerald-400"
+                                  : "text-slate-100"
+                              }`}
+                            >
+                              {grp === "Pendapatan" ? "+" : "-"}
+                              {formatRp(tx.amount)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(tx.id)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                              title="Hapus"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
                         </div>
-
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`text-sm font-bold ${
-                              tx.type === "income"
-                                ? "text-emerald-400"
-                                : "text-slate-100"
-                            }`}
-                          >
-                            {tx.type === "income" ? "+" : "-"}
-                            {formatRp(tx.amount)}
-                          </span>
-                          <button
-                            onClick={() => handleDelete(tx.id)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition"
-                            title="Hapus"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
             </div>
-          </>
+          </div>
         )}
 
         {/* TAB 2: CEK 10X */}
