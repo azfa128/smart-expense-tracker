@@ -656,98 +656,7 @@ export default function App() {
         {/* TAB 1: TRANSAKSI */}
         {activeTab === "transaksi" && (
           <div className="space-y-6">
-            {/* Tabel Rekap Bulanan "Siap Salin ke Excel" */}
-            <div className="p-6 rounded-3xl bg-slate-900/70 border border-white/10 backdrop-blur-md space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-semibold text-white">
-                    Rekap Bulanan (Siap Salin ke Excel)
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Urutan baris sama persis dengan tabel Excel periode{" "}
-                    {MONTH_NAMES[selectedMonth]} {selectedYear}.
-                  </p>
-                </div>
-                <span className="px-3 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-400/20 text-xs font-semibold">
-                  {MONTH_NAMES[selectedMonth].slice(0, 3)} {selectedYear}
-                </span>
-              </div>
-
-              <div className="overflow-x-auto rounded-2xl border border-white/10">
-                <table className="w-full text-sm text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-950/90 text-slate-300 border-b border-white/10">
-                      <th className="py-2.5 px-4 font-semibold">
-                        {selectedYear}
-                      </th>
-                      <th className="py-2.5 px-4 font-semibold text-right text-amber-300">
-                        {MONTH_NAMES[selectedMonth].slice(0, 3)}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/5">
-                    {GROUPS.map((grp) => {
-                      const grpTotal =
-                        grp.key === "Pendapatan"
-                          ? totalPendapatan
-                          : grp.key === "Biaya Operasional"
-                          ? totalOperasional
-                          : totalDividen;
-
-                      return (
-                        <React.Fragment key={grp.key}>
-                          <tr className="bg-sky-500/15 font-bold text-white">
-                            <td className="py-2 px-4">{grp.label}</td>
-                            <td className="py-2 px-4 text-right">
-                              {formatRp(grpTotal)}
-                            </td>
-                          </tr>
-                          {SUB_CATEGORIES[grp.key].map((sub) => (
-                            <tr
-                              key={sub.name}
-                              className="bg-slate-950/40 hover:bg-slate-800/40 text-slate-300"
-                            >
-                              <td className="py-1.5 pl-8 pr-4">{sub.name}</td>
-                              <td className="py-1.5 px-4 text-right">
-                                {formatRp(getSubTotal(grp.key, sub.name))}
-                              </td>
-                            </tr>
-                          ))}
-                        </React.Fragment>
-                      );
-                    })}
-
-                    {/* Baris Laba Ditahan */}
-                    <tr className="bg-emerald-500/15 font-bold text-emerald-300 border-t border-emerald-500/30">
-                      <td className="py-2.5 px-4">
-                        Laba Ditahan (Uang bersih atau tabung)
-                      </td>
-                      <td className="py-2.5 px-4 text-right">
-                        {formatRp(labaDitahan)}
-                      </td>
-                    </tr>
-
-                    {/* Baris Margin (Saving Rate) */}
-                    <tr className="bg-amber-500/15 font-bold border-t border-amber-500/30">
-                      <td className="py-2.5 px-4 text-amber-200">
-                        Margin (Saving Rate (60-70% Normal))
-                      </td>
-                      <td
-                        className={`py-2.5 px-4 text-right ${
-                          isNormalSavingRate
-                            ? "text-emerald-400"
-                            : "text-amber-300"
-                        }`}
-                      >
-                        {formatPct(savingRate)}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Form Input & Riwayat Transaksi */}
+            {/* POSISI ATAS: Form Input & Riwayat Transaksi */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Form Catat Transaksi */}
               <form
@@ -950,6 +859,97 @@ export default function App() {
                     })}
                   </div>
                 )}
+              </div>
+            </div>
+
+            {/* POSISI BAWAH: Tabel Rekap Bulanan "Siap Salin ke Excel" */}
+            <div className="p-6 rounded-3xl bg-slate-900/70 border border-white/10 backdrop-blur-md space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    Rekap Bulanan (Siap Salin ke Excel)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Urutan baris sama persis dengan tabel Excel periode{" "}
+                    {MONTH_NAMES[selectedMonth]} {selectedYear}.
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-400/20 text-xs font-semibold">
+                  {MONTH_NAMES[selectedMonth].slice(0, 3)} {selectedYear}
+                </span>
+              </div>
+
+              <div className="overflow-x-auto rounded-2xl border border-white/10">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-950/90 text-slate-300 border-b border-white/10">
+                      <th className="py-2.5 px-4 font-semibold">
+                        {selectedYear}
+                      </th>
+                      <th className="py-2.5 px-4 font-semibold text-right text-amber-300">
+                        {MONTH_NAMES[selectedMonth].slice(0, 3)}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {GROUPS.map((grp) => {
+                      const grpTotal =
+                        grp.key === "Pendapatan"
+                          ? totalPendapatan
+                          : grp.key === "Biaya Operasional"
+                          ? totalOperasional
+                          : totalDividen;
+
+                      return (
+                        <React.Fragment key={grp.key}>
+                          <tr className="bg-sky-500/15 font-bold text-white">
+                            <td className="py-2 px-4">{grp.label}</td>
+                            <td className="py-2 px-4 text-right">
+                              {formatRp(grpTotal)}
+                            </td>
+                          </tr>
+                          {SUB_CATEGORIES[grp.key].map((sub) => (
+                            <tr
+                              key={sub.name}
+                              className="bg-slate-950/40 hover:bg-slate-800/40 text-slate-300"
+                            >
+                              <td className="py-1.5 pl-8 pr-4">{sub.name}</td>
+                              <td className="py-1.5 px-4 text-right">
+                                {formatRp(getSubTotal(grp.key, sub.name))}
+                              </td>
+                            </tr>
+                          ))}
+                        </React.Fragment>
+                      );
+                    })}
+
+                    {/* Baris Laba Ditahan */}
+                    <tr className="bg-emerald-500/15 font-bold text-emerald-300 border-t border-emerald-500/30">
+                      <td className="py-2.5 px-4">
+                        Laba Ditahan (Uang bersih atau tabung)
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        {formatRp(labaDitahan)}
+                      </td>
+                    </tr>
+
+                    {/* Baris Margin (Saving Rate) */}
+                    <tr className="bg-amber-500/15 font-bold border-t border-amber-500/30">
+                      <td className="py-2.5 px-4 text-amber-200">
+                        Margin (Saving Rate (60-70% Normal))
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right ${
+                          isNormalSavingRate
+                            ? "text-emerald-400"
+                            : "text-amber-300"
+                        }`}
+                      >
+                        {formatPct(savingRate)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
