@@ -47,47 +47,17 @@ const MONTH_NAMES = [
   "Juli", "Agustus", "September", "Oktober", "November", "Desember",
 ];
 
-const STORAGE_KEYS = {
-  transactions: "smart_tracker_data",
-  debts: "debt_tracker_data",
-};
-
 export default function App() {
   const [transactions, setTransactions] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.transactions);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
+    const saved = localStorage.getItem("smart_tracker_data");
+    return saved ? JSON.parse(saved) : [];
   });
-
-  const [debts, setDebts] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.debts);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Simpan otomatis ke localStorage setiap kali ada perubahan
-  useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEYS.transactions,
-      JSON.stringify(transactions)
-    );
-  }, [transactions]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.debts, JSON.stringify(debts));
-  }, [debts]);
 
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth()); // 0–11
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
 
-  // State Form Catat Transaksi sesuai Excel
+  // State Form Catat Transaksi
   const [txDate, setTxDate] = useState(() => now.toISOString().split("T")[0]);
   const [txGroup, setTxGroup] = useState("Biaya Operasional");
   const [txSubCategory, setTxSubCategory] = useState(
@@ -95,7 +65,7 @@ export default function App() {
   );
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
-  const [filterGroup, setFilterGroup] = useState("all");
+  const [filterGroup, setFilterGroup] = useState("all"); // "all" | "Pendapatan" | "Biaya Operasional" | "Dividen (Hadiah)"
 
   // State untuk Cek Kelayakan Beli (Aturan 10x)
   const [itemName, setItemName] = useState("");
@@ -103,21 +73,33 @@ export default function App() {
   const [useManualSaving, setUseManualSaving] = useState(false);
   const [manualSaving, setManualSaving] = useState("");
 
-  // State untuk Catatan Utang & Piutang
-  const [debtType, setDebtType] = useState("owe");
+  // State untuk Catatan Utang & Piutang (localStorage terpisah: debt_tracker_data)
+  const [debts, setDebts] = useState(() => {
+    const saved = localStorage.getItem("debt_tracker_data");
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [debtType, setDebtType] = useState("owe"); // "owe" (Aku Ngutang) | "owed" (Teman Ngutang)
   const [debtPerson, setDebtPerson] = useState("");
   const [debtAmount, setDebtAmount] = useState("");
   const [debtNote, setDebtNote] = useState("");
   const [debtDate, setDebtDate] = useState(
     () => new Date().toISOString().split("T")[0]
   );
-  const [debtFilter, setDebtFilter] = useState("all");
+  const [debtFilter, setDebtFilter] = useState("all"); // "all" | "unpaid" | "paid"
 
   // State untuk navigasi tab responsif ("transaksi" | "cek10x" | "utang")
   const [activeTab, setActiveTab] = useState("transaksi");
 
   // Ref untuk input file Import JSON tersembunyi
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    localStorage.setItem("smart_tracker_data", JSON.stringify(transactions));
+  }, [transactions]);
+
+  useEffect(() => {
+    localStorage.setItem("debt_tracker_data", JSON.stringify(debts));
+  }, [debts]);
 
   // Otomatis pilih sub-kategori pertama saat kelompok berubah
   const handleGroupChange = (newGroup) => {
@@ -139,13 +121,13 @@ export default function App() {
       date: txDate || new Date().toISOString().split("T")[0],
     };
 
-    setTransactions((prev) => [newTx, ...prev]);
+    setTransactions([newTx, ...transactions]);
     setAmount("");
     setNote("");
   };
 
   const handleDelete = (id) => {
-    setTransactions((prev) => prev.filter((tx) => tx.id !== id));
+    setTransactions(transactions.filter((tx) => tx.id !== id));
   };
 
   const getEmoji = (subCatName) => {
@@ -171,7 +153,7 @@ export default function App() {
     return y === selectedYear && m - 1 === selectedMonth;
   });
 
-  // Perhitungan Utama (Bulanan sesuai Excel)
+  // Perhitungan Utama Bulanan
   const totalPendapatan = monthlyTransactions
     .filter((t) => getTxGroup(t) === "Pendapatan")
     .reduce((acc, t) => acc + t.amount, 0);
@@ -222,6 +204,7 @@ export default function App() {
   const formatPct = (num) =>
     `${(Number.isFinite(num) ? num : 0).toFixed(2).replace(".", ",")}%`;
 
+  // Menjaga tab "Cek 10x" tetap membaca saldo/tabungan dengan aman
   const currentBalance = labaDitahan;
 
   // Logika Perhitungan Cek Kelayakan Beli (Aturan 10x)
@@ -246,7 +229,7 @@ export default function App() {
   const isLayak = parsedPrice > 0 && activeSaving >= targetTabungan;
   const kekurangan = Math.max(0, targetTabungan - activeSaving);
 
-  // Ambil daftar nama teman unik
+  // Ambil daftar nama teman unik (normalisasi .trim().toLowerCase(), simpan kapitalisasi pertama)
   const uniqueDebtNamesMap = new Map();
   const debtNameFrequency = new Map();
 
@@ -260,8 +243,10 @@ export default function App() {
     debtNameFrequency.set(key, (debtNameFrequency.get(key) || 0) + 1);
   });
 
+  // Semua nama unik untuk <datalist>
   const allUniqueDebtNames = Array.from(uniqueDebtNamesMap.values());
 
+  // Maksimal 5 nama yang paling sering dipakai untuk tombol chip sekali klik
   const topDebtNames = Array.from(uniqueDebtNamesMap.entries())
     .sort(
       (a, b) =>
@@ -292,7 +277,7 @@ export default function App() {
       isPaid: false,
     };
 
-    setDebts((prev) => [newDebt, ...prev]);
+    setDebts([newDebt, ...debts]);
     setDebtPerson("");
     setDebtAmount("");
     setDebtNote("");
@@ -300,20 +285,21 @@ export default function App() {
   };
 
   const handleToggleDebtPaid = (id) => {
-    setDebts((prev) =>
-      prev.map((item) =>
+    setDebts(
+      debts.map((item) =>
         item.id === id ? { ...item, isPaid: !item.isPaid } : item
       )
     );
   };
 
   const handleDeleteDebt = (id) => {
-    setDebts((prev) => prev.filter((item) => item.id !== id));
+    setDebts(debts.filter((item) => item.id !== id));
   };
 
+  // Handler untuk melunasi semua catatan belum lunas milik 1 orang (berdasarkan key normalisasi)
   const handleSettlePerson = (normalizedKey) => {
-    setDebts((prev) =>
-      prev.map((item) =>
+    setDebts(
+      debts.map((item) =>
         item.person.trim().toLowerCase() === normalizedKey && !item.isPaid
           ? { ...item, isPaid: true }
           : item
@@ -321,7 +307,7 @@ export default function App() {
     );
   };
 
-  // Logika Auto-Netting
+  // Logika Auto-Netting: kelompokkan catatan belum lunas per nama
   const netBalanceByPerson = Object.values(
     debts
       .filter((d) => !d.isPaid)
@@ -371,7 +357,7 @@ export default function App() {
     { key: "utang", label: "Utang", icon: Handshake },
   ];
 
-  // Export seluruh data ke file .json
+  // Export seluruh data (transaksi & utang-piutang) ke file .json
   const handleExportData = () => {
     const today = new Date().toISOString().split("T")[0];
     const backupPayload = {
@@ -395,7 +381,7 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  // Import & validasi file .json ke localStorage
+  // Import & validasi file .json lalu pulihkan ke state dan localStorage
   const handleImportData = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -404,6 +390,8 @@ export default function App() {
     reader.onload = (event) => {
       try {
         const parsed = JSON.parse(event.target?.result);
+
+        // Validasi struktur file JSON
         const hasValidTransactions = Array.isArray(parsed?.smart_tracker_data);
         const hasValidDebts = Array.isArray(parsed?.debt_tracker_data);
 
@@ -430,6 +418,11 @@ export default function App() {
 
         setTransactions(nextTransactions);
         setDebts(nextDebts);
+        localStorage.setItem(
+          "smart_tracker_data",
+          JSON.stringify(nextTransactions)
+        );
+        localStorage.setItem("debt_tracker_data", JSON.stringify(nextDebts));
 
         alert(
           `Data berhasil dipulihkan! (${nextTransactions.length} transaksi & ${nextDebts.length} catatan utang-piutang).`
@@ -469,39 +462,42 @@ export default function App() {
               </span>
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              Lacak keuangan bulanan dengan struktur siap salin ke Excel.
+              Lacak pemasukan, pengeluaran, dan tabungan bulananmu secara rapi.
             </p>
           </div>
 
-          {/* Tombol Export & Import JSON */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportData}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-indigo-400/40 text-slate-200 hover:text-white text-xs font-medium backdrop-blur-md transition cursor-pointer"
-              title="Backup data ke file JSON"
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-400" />
-              Export
-            </button>
+          <div className="flex flex-col sm:items-end gap-3">
+            {/* Tombol Export & Import JSON */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportData}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-indigo-400/40 text-slate-200 hover:text-white text-xs font-medium backdrop-blur-md transition cursor-pointer"
+                title="Backup data ke file JSON"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-400" />
+                Export
+              </button>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-sky-400/40 text-slate-200 hover:text-white text-xs font-medium backdrop-blur-md transition cursor-pointer"
-              title="Pulihkan data dari file JSON"
-            >
-              <Upload className="w-3.5 h-3.5 text-sky-400" />
-              Import
-            </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-sky-400/40 text-slate-200 hover:text-white text-xs font-medium backdrop-blur-md transition cursor-pointer"
+                title="Pulihkan data dari file JSON"
+              >
+                <Upload className="w-3.5 h-3.5 text-sky-400" />
+                Import
+              </button>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json"
-              onChange={handleImportData}
-              className="hidden"
-            />
+              {/* Input file tersembunyi */}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json"
+                onChange={handleImportData}
+                className="hidden"
+              />
+            </div>
           </div>
         </header>
 
@@ -539,8 +535,9 @@ export default function App() {
           </div>
         </div>
 
-        {/* Bento Grid: 4 Kartu Ringkasan Atas sesuai Excel */}
+        {/* Bento Grid: 4 Kartu Ringkasan Atas */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+          {/* 1. Pendapatan */}
           <div className="p-4 md:p-5 rounded-2xl bg-slate-900/70 border border-white/10 backdrop-blur-md hover:border-emerald-500/30 transition">
             <div className="flex items-center justify-between mb-2 md:mb-3">
               <span className="text-[11px] md:text-xs font-medium text-slate-400">
@@ -558,6 +555,7 @@ export default function App() {
             </p>
           </div>
 
+          {/* 2. Biaya Operasional */}
           <div className="p-4 md:p-5 rounded-2xl bg-slate-900/70 border border-white/10 backdrop-blur-md hover:border-sky-500/30 transition">
             <div className="flex items-center justify-between mb-2 md:mb-3">
               <span className="text-[11px] md:text-xs font-medium text-slate-400">
@@ -575,6 +573,7 @@ export default function App() {
             </p>
           </div>
 
+          {/* 3. Dividen (Hadiah) */}
           <div className="p-4 md:p-5 rounded-2xl bg-gradient-to-br from-amber-500/15 to-slate-900/80 border border-amber-500/30 backdrop-blur-md hover:border-amber-400/50 transition">
             <div className="flex items-center justify-between mb-2 md:mb-3">
               <span className="text-[11px] md:text-xs font-medium text-amber-300">
@@ -592,6 +591,7 @@ export default function App() {
             </p>
           </div>
 
+          {/* 4. Laba Ditahan & Margin */}
           <div
             className={`p-4 md:p-5 rounded-2xl border backdrop-blur-md transition ${
               isNormalSavingRate
@@ -656,7 +656,9 @@ export default function App() {
         {/* TAB 1: TRANSAKSI */}
         {activeTab === "transaksi" && (
           <div className="space-y-6">
+            {/* POSISI ATAS: Form Input & Riwayat Transaksi */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Form Catat Transaksi */}
               <form
                 onSubmit={handleAdd}
                 className="lg:col-span-4 p-6 rounded-3xl bg-slate-900/70 border border-white/10 backdrop-blur-md space-y-4 h-fit"
@@ -759,6 +761,7 @@ export default function App() {
                 </button>
               </form>
 
+              {/* Daftar Riwayat Bulan Terpilih */}
               <div className="lg:col-span-8 p-6 rounded-3xl bg-slate-900/70 border border-white/10 backdrop-blur-md">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
                   <h2 className="text-base font-semibold text-white">
@@ -859,14 +862,15 @@ export default function App() {
               </div>
             </div>
 
+            {/* POSISI BAWAH: Tabel Rekap Bulanan */}
             <div className="p-6 rounded-3xl bg-slate-900/70 border border-white/10 backdrop-blur-md space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-semibold text-white">
-                    Rekap Bulanan (Siap Salin ke Excel)
+                    Rekap Bulanan
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Urutan baris sama persis dengan tabel Excel periode{" "}
+                    Ringkasan pemasukan, pengeluaran, dan tabungan periode{" "}
                     {MONTH_NAMES[selectedMonth]} {selectedYear}.
                   </p>
                 </div>
@@ -919,6 +923,7 @@ export default function App() {
                       );
                     })}
 
+                    {/* Baris Laba Ditahan */}
                     <tr className="bg-emerald-500/15 font-bold text-emerald-300 border-t border-emerald-500/30">
                       <td className="py-2.5 px-4">
                         Laba Ditahan (Uang bersih atau tabung)
@@ -928,6 +933,7 @@ export default function App() {
                       </td>
                     </tr>
 
+                    {/* Baris Margin (Saving Rate) */}
                     <tr className="bg-amber-500/15 font-bold border-t border-amber-500/30">
                       <td className="py-2.5 px-4 text-amber-200">
                         Margin (Saving Rate (60-70% Normal))
@@ -968,6 +974,7 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Badge Status */}
               {parsedPrice > 0 && (
                 <div
                   className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold border ${
@@ -986,6 +993,7 @@ export default function App() {
               )}
             </div>
 
+            {/* Input Grid */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs text-slate-400 mb-1.5">
@@ -1046,6 +1054,7 @@ export default function App() {
               </div>
             </div>
 
+            {/* Hasil & Progress Bar */}
             {parsedPrice > 0 && (
               <div className="p-4 rounded-2xl bg-slate-950/60 border border-white/5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1111,6 +1120,7 @@ export default function App() {
               </div>
             </div>
 
+            {/* Kartu Ringkasan Atas */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="p-5 rounded-2xl bg-gradient-to-br from-rose-500/15 to-slate-950/70 border border-rose-500/30">
                 <p className="text-xs font-medium text-rose-300 mb-1">
@@ -1137,6 +1147,7 @@ export default function App() {
               </div>
             </div>
 
+            {/* Ringkasan Saldo per Orang (Auto-Netting) */}
             {netBalanceByPerson.length > 0 && (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -1231,7 +1242,9 @@ export default function App() {
               </div>
             )}
 
+            {/* Form & Daftar Riwayat */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Form Tambah Catatan */}
               <form
                 onSubmit={handleAddDebt}
                 className="lg:col-span-5 p-5 rounded-2xl bg-slate-950/60 border border-white/10 space-y-4 h-fit"
@@ -1240,6 +1253,7 @@ export default function App() {
                   Tambah Catatan Baru
                 </h3>
 
+                {/* Pilihan Jenis */}
                 <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-900 border border-white/5 gap-1">
                   <button
                     type="button"
@@ -1285,6 +1299,7 @@ export default function App() {
                     ))}
                   </datalist>
 
+                  {/* Chip Pilihan Cepat (Maks. 5 nama paling sering dipakai) */}
                   {topDebtNames.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 mt-2">
                       <span className="text-[10px] text-slate-500 mr-0.5">
@@ -1353,6 +1368,7 @@ export default function App() {
                 </button>
               </form>
 
+              {/* Daftar Riwayat */}
               <div className="lg:col-span-7 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-white">
